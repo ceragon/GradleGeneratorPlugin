@@ -11,6 +11,7 @@ import com.google.protobuf.Descriptors.FileDescriptor;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -33,6 +34,11 @@ class MessageDescriptorDelegateOptionTest {
         cos.writeBool(50003, true);
         cos.writeSInt64(50004, -9);
         cos.writeString(50005, "");
+        // repeated option：同一个字段号写两次，考的是「能不能拿到全部值」，不是「取第 0 个」
+        cos.writeInt32(50007, 11);
+        cos.writeInt32(50007, 22);
+        cos.writeString(50008, "first");
+        cos.writeString(50008, "second");
         cos.flush();
         return MessageOptions.parseFrom(bos.toByteArray());
     }
@@ -128,15 +134,20 @@ class MessageDescriptorDelegateOptionTest {
     }
 
     @Test
-    void getOptionIntListReturnsAllValues() throws Exception {
-        assertTrue(delegate().getOptionIntList(50009).isEmpty());
-        assertEquals(1, delegate().getOptionIntList(50001).size());
+    void getOptionIntListReturnsEveryValue() throws Exception {
+        assertEquals(Arrays.asList(11L, 22L), delegate().getOptionIntList(50007));
     }
 
     @Test
-    void getOptionStringListReturnsAllValues() throws Exception {
-        assertTrue(delegate().getOptionStringList(50009).isEmpty());
-        assertEquals(1, delegate().getOptionStringList(50002).size());
+    void getOptionStringListReturnsEveryValue() throws Exception {
+        assertEquals(Arrays.asList("first", "second"), delegate().getOptionStringList(50008));
+    }
+
+    @Test
+    void getOptionListIsEmptyWhenAbsent() throws Exception {
+        MessageDescriptorDelegate delegate = delegate();
+        assertTrue(delegate.getOptionIntList(50009).isEmpty());
+        assertTrue(delegate.getOptionStringList(50009).isEmpty());
     }
 
     /**

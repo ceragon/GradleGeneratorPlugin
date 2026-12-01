@@ -145,6 +145,9 @@ public class MessageDescriptorDelegate implements IProtoDesc {
 
     /**
      * 获取消息中定义的 option 字段，返回值为字符串（string / bytes 型 option）
+     * <p>只读 lengthDelimited 列表。消息型 option（例如 google.api.http）在 wire 上同样是
+     * length-delimited，用本方法会把序列化后的字节当 UTF-8 硬解出一串乱码、且不会报错；
+     * 这类 option 请改用 {@link #getOptionField(int)} 取原始字节自行解析。
      *
      * @param number option 字段的唯一Id，详见 https://developers.google.com/protocol-buffers/docs/overview?hl=en#options
      * @return option 的字符串值，字段不存在时返回空字符串（不是 null）
