@@ -33,6 +33,7 @@ public class ProtocBuild {
     String protocVersion;
     String protocCommand;
     List<String> inputDirectories;
+    boolean includeDirectoriesFirst;
     File[] includeDirectories;
     boolean includeStdTypes;
     boolean includeImports;
@@ -68,12 +69,16 @@ public class ProtocBuild {
         }
 
         for (OutputTarget target : outputTargets) {
-            OutputTargetUtil.processTarget(protocCommand, inputDirectories, includeDirectoryList, target);
+            OutputTargetUtil.processTarget(protocCommand, inputDirectories, includeDirectoryList, includeDirectoriesFirst, target);
         }
 
         for (OutputBigDescriptor descriptor : outputBigDescriptors) {
             OutputTargetUtil.preprocessDescriptor(descriptor);
         }
+
+        List<File> inputDirectoryFiles = inputDirectories.stream()
+                .map(File::new)
+                .collect(Collectors.toList());
 
         FileFilter fileFilter = new FileFilter(extension);
         for (OutputBigDescriptor descriptor : outputBigDescriptors) {
@@ -82,7 +87,8 @@ public class ProtocBuild {
                     .flatMap(dirFile -> FileUtils.listFiles(dirFile, fileFilter, TrueFileFilter.INSTANCE).stream())
                     .filter(file -> FileUtil.nameFilter(descriptor.getProtoNameMatch(), file.getName()))
                     .collect(Collectors.toList());
-            OutputTargetUtil.processDescriptor(protocCommand, inputFileList, includeDirectoryList, descriptor);
+            OutputTargetUtil.processDescriptor(protocCommand, inputFileList, includeDirectoryList, inputDirectoryFiles,
+                    includeDirectoriesFirst, descriptor);
         }
     }
 

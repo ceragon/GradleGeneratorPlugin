@@ -52,4 +52,47 @@ public class FileUtil {
     public static String protoNameOf(String protoFileName) {
         return FilenameUtils.getBaseName(protoFileName);
     }
+
+    /**
+     * 把路径统一成 '/' 分隔，便于用同一个正则跨平台匹配。
+     */
+    public static String normalizePath(String path) {
+        return path.replace('\\', '/');
+    }
+
+    /**
+     * 取 proto 文件相对输入根的路径，统一用 '/' 分隔：
+     * 根是 protofiles、文件是 protofiles/cs/X.proto 时返回 "cs/X.proto"，扁平文件返回 "X.proto"。
+     * 文件不在根下（理论上不该发生）时退回规范化后的绝对路径。
+     *
+     * @param root 输入根目录
+     * @param file proto 文件
+     * @return 相对输入根、以 '/' 分隔的路径
+     */
+    public static String relativePathOf(File root, File file) {
+        String rootPath = normalizePath(root.getAbsolutePath());
+        if (rootPath.endsWith("/")) {
+            rootPath = rootPath.substring(0, rootPath.length() - 1);
+        }
+        String filePath = normalizePath(file.getAbsolutePath());
+        if (filePath.equals(rootPath)) {
+            return file.getName();
+        }
+        if (filePath.startsWith(rootPath + "/")) {
+            return filePath.substring(rootPath.length() + 1);
+        }
+        return filePath;
+    }
+
+    /**
+     * 按“相对输入根的路径”过滤，语义与 {@link #nameFilter(List, String)} 一致：
+     * 正则按全匹配生效，数组中任意一个命中即通过；为空时匹配全部。
+     *
+     * @param matches      路径正则列表
+     * @param relativePath 相对输入根、以 '/' 分隔的路径
+     * @return 是否通过过滤
+     */
+    public static boolean pathFilter(List<String> matches, String relativePath) {
+        return nameFilter(matches, relativePath);
+    }
 }

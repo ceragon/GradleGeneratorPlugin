@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -26,6 +27,7 @@ class OutputTargetUtilTest {
     private static final String PROTOC_VERSION = "3.16.0";
 
     private final List<File> includeDirectories = new ArrayList<>();
+    private boolean includeDirectoriesFirst = true;
 
     @TempDir
     File tempDir;
@@ -37,11 +39,30 @@ class OutputTargetUtilTest {
         PluginContext.buildContext().setValue(ContextKey.PROTOC_VERSION, PROTOC_VERSION);
         PluginContext.buildContext().setValue(ContextKey.INCLUDE_IMPORTS, false);
         includeDirectories.clear();
+        includeDirectoriesFirst = true;
+    }
+
+    private Collection<String> command(File protoFile, String type, String pluginPath, String outputOptions) throws Exception {
+        return OutputTargetUtil.buildCommand(includeDirectories, includeDirectoriesFirst, protoFile, type,
+                pluginPath, "out", outputOptions);
     }
 
     private Collection<String> command(String type, String pluginPath, String outputOptions) throws Exception {
-        return OutputTargetUtil.buildCommand(includeDirectories, new File("demo/Demo.proto"), type,
-                pluginPath, "out", outputOptions);
+        return command(new File("demo/Demo.proto"), type, pluginPath, outputOptions);
+    }
+
+    private int indexOfInclude(Collection<String> cmd, String path) {
+        return new ArrayList<>(cmd).indexOf("-I" + path);
+    }
+
+    private int countInclude(Collection<String> cmd, String path) {
+        int count = 0;
+        for (String arg : cmd) {
+            if (("-I" + path).equals(arg)) {
+                count++;
+            }
+        }
+        return count;
     }
 
     @Test
@@ -104,6 +125,59 @@ class OutputTargetUtilTest {
     @Test
     void missingIncludeDirectoryIsRejected() {
         includeDirectories.add(new File(tempDir, "not-exists"));
+        assertThrows(PluginTaskException.class, () -> command("java", null, null));
+    }
+
+    @Test
+    void includeDirectoriesComeBeforeFileParentByDefault() throws Exception {
+        // 默认（includeDirectoriesFirst=true）与 1.6.0 一致：显式 include 目录拥有最高优先级
+        File root = new File(tempDir, "protofiles");
+        File dbDir = new File(root, "db");
+        assertTrue(dbDir.mkdirs(), "failed to create " + dbDir);
+        File protoFile = new File(dbDir, "Y.proto");
+        includeDirectories.add(root);
+
+        Collection<String> cmd = command(protoFile, "descriptor", null, null);
+        int includeIndex = indexOfInclude(cmd, root.getAbsolutePath());
+        int parentIndex = indexOfInclude(cmd, dbDir.getAbsolutePath());
+        assertTrue(includeIndex >= 0 && parentIndex >= 0, "cmd=" + cmd);
+        assertTrue(includeIndex < parentIndex, "默认顺序下 includeDirectories 应排在文件父目录之前，cmd=" + cmd);
+    }
+
+    @Test
+    void includeDirectoriesComeAfterFileParentWhenNotFirst() throws Exception {
+        // includeDirectoriesFirst=false：父目录先命中，规范名保持裸文件名；include 目录当兜底解析带前缀 import
+        File root = new File(tempDir, "protofiles");
+        File dbDir = new File(root, "db");
+        assertTrue(dbDir.mkdirs(), "failed to create " + dbDir);
+        File protoFile = new File(dbDir, "Y.proto");
+        includeDirectories.add(root);
+        includeDirectoriesFirst = false;
+
+        Collection<String> cmd = command(protoFile, "descriptor", null, null);
+        int includeIndex = indexOfInclude(cmd, root.getAbsolutePath());
+        int parentIndex = indexOfInclude(cmd, dbDir.getAbsolutePath());
+        assertTrue(includeIndex >= 0 && parentIndex >= 0, "cmd=" + cmd);
+        assertTrue(parentIndex < includeIndex, "includeDirectoriesFirst=false 时父目录应在 includeDirectories 之前，cmd=" + cmd);
+    }
+
+    @Test
+    void noIncludeDirectoriesKeepsTheOldSingleParentInclude() throws Exception {
+        // 不配 includeDirectories 时命令形状与 1.6.0 完全一致：只有一条文件父目录 -I
+        File root = new File(tempDir, "protofiles");
+        File dbDir = new File(root, "db");
+        assertTrue(dbDir.mkdirs(), "failed to create " + dbDir);
+        File protoFile = new File(dbDir, "Y.proto");
+
+        Collection<String> cmd = command(protoFile, "java", null, null);
+        assertEquals(1, countInclude(cmd, dbDir.getAbsolutePath()), "cmd=" + cmd);
+        assertEquals(1, cmd.stream().filter(arg -> arg.startsWith("-I")).count(), "只应有一条 -I，cmd=" + cmd);
+    }
+
+    @Test
+    void missingIncludeDirectoryIsRejectedEvenWhenIncludeComesAfterParent() {
+        includeDirectories.add(new File(tempDir, "not-exists"));
+        includeDirectoriesFirst = false;
         assertThrows(PluginTaskException.class, () -> command("java", null, null));
     }
 }

@@ -27,8 +27,11 @@ public class ProtoExtension {
     private String protocCommand;
     @Internal("proto 文件的目录")
     private List<String> protoFilePaths;
-    @Internal("额外的 protoc -I 目录，用于 import protofiles 之外的公共 proto；相对路径按项目根目录解析")
+    @Internal("额外的 protoc -I 目录；相对路径按项目根目录解析。要让 import 写成带目录前缀的形式，把输入根也写进这里")
     private List<String> includeDirectories = new ArrayList<>();
+    @Internal("includeDirectories 在 protoc -I 里的位置。true（默认）时排在每个文件自己的父目录之前，与旧版本一致；"
+            + "false 时排在之后，带前缀 import 仍能解析，且规范名保持裸文件名")
+    private boolean includeDirectoriesFirst = true;
 
     @Internal("输出配置")
     private final NamedDomainObjectContainer<OutputTarget> outputTargets;

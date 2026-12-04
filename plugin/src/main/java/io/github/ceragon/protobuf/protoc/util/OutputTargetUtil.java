@@ -73,7 +73,8 @@ public class OutputTargetUtil {
     }
 
     public static void processTarget(String protocCommand, final List<String> inputDirectoryList,
-                                     final List<File> includeDirectoryList, final OutputTarget target) throws PluginTaskException {
+                                     final List<File> includeDirectoryList, final boolean includeDirectoriesFirst,
+                                     final OutputTarget target) throws PluginTaskException {
         BuildContext context = PluginContext.buildContext();
         final String extension = context.getValue(ContextKey.PROTO_EXTENSION);
         final String protocVersion = context.getValue(ContextKey.PROTOC_VERSION);
@@ -104,8 +105,12 @@ public class OutputTargetUtil {
                     if (!FileUtil.nameFilter(target.getProtoNameMatch(), protoFile.getName())) {
                         continue;
                     }
-                    processFile(includeDirectoryList, protocCommand, protoFile, targetType, target.getPluginPath(),
-                            target.getOutputDirectory(), target.getOutputOptions());
+                    if (!FileUtil.pathFilter(target.getProtoPathMatch(),
+                            FileUtil.relativePathOf(inputFile, protoFile))) {
+                        continue;
+                    }
+                    processFile(includeDirectoryList, includeDirectoriesFirst, protocCommand, protoFile,
+                            targetType, target.getPluginPath(), target.getOutputDirectory(), target.getOutputOptions());
                 }
             } else {
                 if (inputFile.exists()) PluginContext.log().quiet(input + " is not a directory");
@@ -123,8 +128,9 @@ public class OutputTargetUtil {
         }
     }
 
-    private static void processFile(final List<File> includeDirectories, final String protocCommand, final File file,
-                                    final String type, final String pluginPath, final String outputDir,
+    private static void processFile(final List<File> includeDirectories, final boolean includeDirectoriesFirst,
+                                    final String protocCommand, final File file, final String type,
+                                    final String pluginPath, final String outputDir,
                                     final String outputOptions) throws PluginTaskException {
         PluginContext.log().quiet("    Processing (" + type + "): " + file.getName());
 
@@ -135,7 +141,8 @@ public class OutputTargetUtil {
             TeeOutputStream errTee = new TeeOutputStream(System.err, err);
 
             int ret = 0;
-            Collection<String> cmd = buildCommand(includeDirectories, file, type, pluginPath, outputDir, outputOptions);
+            Collection<String> cmd = buildCommand(includeDirectories, includeDirectoriesFirst, file,
+                    type, pluginPath, outputDir, outputOptions);
             if (protocCommand == null) ret = Protoc.runProtoc(cmd.toArray(new String[0]), outTee, errTee);
             else ret = Protoc.runProtoc(protocCommand, Arrays.asList(cmd.toArray(new String[0])), outTee, errTee);
 
@@ -173,14 +180,22 @@ public class OutputTargetUtil {
     }
 
     // 包内可见，便于单测直接校验命令拼装
-    static Collection<String> buildCommand(List<File> includeDirectories, File file, String type,
-                                            String pluginPath, String outputDir, String outputOptions) throws PluginTaskException {
+    static Collection<String> buildCommand(List<File> includeDirectories, boolean includeDirectoriesFirst, File file,
+                                            String type, String pluginPath, String outputDir,
+                                            String outputOptions) throws PluginTaskException {
         BuildContext context = PluginContext.buildContext();
         final String version = context.getValue(ContextKey.PROTOC_VERSION);
         final boolean includeImports = context.getValue(ContextKey.INCLUDE_IMPORTS);
         Collection<String> cmd = new ArrayList<String>();
-        populateIncludes(includeDirectories, cmd);
-        cmd.add("-I" + file.getParentFile().getAbsolutePath());
+        // -I 顺序决定规范名：includeDirectories 在前时它先命中（默认，与旧版本一致）；
+        // 放到文件父目录之后时父目录先命中，规范名保持裸文件名，带前缀 import 仍由 includeDirectories 兜住。
+        if (includeDirectoriesFirst) {
+            populateIncludes(includeDirectories, cmd);
+            cmd.add("-I" + file.getParentFile().getAbsolutePath());
+        } else {
+            cmd.add("-I" + file.getParentFile().getAbsolutePath());
+            populateIncludes(includeDirectories, cmd);
+        }
         if ("descriptor".equals(type)) {
             File outFile = new File(outputDir, file.getName());
             cmd.add("--descriptor_set_out=" + FilenameUtils.removeExtension(outFile.toString()) + ".desc");
@@ -228,23 +243,43 @@ public class OutputTargetUtil {
     }
 
     public static void processDescriptor(String protocCommand, List<File> inputFileList,
-                                         List<File> includeDirectories, OutputBigDescriptor descriptor) throws PluginTaskException {
+                                         List<File> includeDirectories, List<File> inputDirectories,
+                                         boolean includeDirectoriesFirst, OutputBigDescriptor descriptor) throws PluginTaskException {
         PluginContext.log().quiet("    Processing (big descriptor): " + inputFileList.toString());
 
+        int ret = runDescriptor(protocCommand, inputFileList, includeDirectories, includeDirectoriesFirst, descriptor);
+
+        if (ret != 0) {
+            // 整棵树一次编译时，如果某个 proto 用带目录前缀的 import 引用了另一个输入文件，而 includeDirectories
+            // 排在文件父目录之后，同一个文件会被映射成两个规范名（X.proto 和 cs/X.proto），protoc 直接报
+            // already defined。这种布局只有 includeDirectories 在前才成立。这里不自动切换顺序：换顺序会把
+            // 描述符规范名改成带目录前缀，everyProtoBuilds/everyMsgBuilds/everyEnumBuilds 是按规范名匹配的，
+            // 会静默漏生成，所以只报错并把选择权交给用户。
+            String hint = "";
+            if (!includeDirectoriesFirst && containsInputDirectory(includeDirectories, inputDirectories)) {
+                hint = ". 如果 proto 用带目录前缀的 import 引用了另一个输入文件（例如 import \"cs/X.proto\"），"
+                        + "请设置 proto.includeDirectoriesFirst = true；注意它会让描述符规范名变成带目录前缀，"
+                        + "everyProtoBuilds 等按规范名写的 protoNameMatch 需要一起调整";
+            }
+            throw new PluginTaskException("protoc-jar failed for " + descriptor.getName()
+                    + ". Exit code " + ret + hint);
+        }
+    }
+
+    private static int runDescriptor(String protocCommand, List<File> inputFileList,
+                                     List<File> includeDirectories, boolean includeDirectoriesFirst,
+                                     OutputBigDescriptor descriptor) throws PluginTaskException {
         try {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ByteArrayOutputStream err = new ByteArrayOutputStream();
             TeeOutputStream outTee = new TeeOutputStream(System.out, out);
             TeeOutputStream errTee = new TeeOutputStream(System.err, err);
 
-            int ret = 0;
-            Collection<String> cmd = buildCommand(includeDirectories, inputFileList, descriptor.getOutputFile(),
-                    descriptor.getOutputOptions(), descriptor.isIncludeImports(), descriptor.isIncludeSourceInfo());
-            if (protocCommand == null) ret = Protoc.runProtoc(cmd.toArray(new String[0]), outTee, errTee);
-            else ret = Protoc.runProtoc(protocCommand, Arrays.asList(cmd.toArray(new String[0])), outTee, errTee);
-
-            if (ret != 0)
-                throw new PluginTaskException("protoc-jar failed for " + descriptor.getName() + ". Exit code " + ret);
+            Collection<String> cmd = buildCommand(includeDirectories, includeDirectoriesFirst,
+                    inputFileList, descriptor.getOutputFile(), descriptor.getOutputOptions(),
+                    descriptor.isIncludeImports(), descriptor.isIncludeSourceInfo());
+            if (protocCommand == null) return Protoc.runProtoc(cmd.toArray(new String[0]), outTee, errTee);
+            return Protoc.runProtoc(protocCommand, Arrays.asList(cmd.toArray(new String[0])), outTee, errTee);
         } catch (InterruptedException e) {
             throw new PluginTaskException("Interrupted", e);
         } catch (IOException e) {
@@ -252,17 +287,50 @@ public class OutputTargetUtil {
         }
     }
 
-    private static Collection<String> buildCommand(List<File> includeDirectories, List<File> includeFileList,
-                                                   String outputFile, String outputOptions,
-                                                   boolean includeImports, boolean includeSourceInfo) throws PluginTaskException {
+    /**
+     * includeDirectories 里是否包含某个扫描根：只有这种情况，「父目录优先」的 -I 才会让同一个文件出现两个规范名，
+     * 才值得在失败提示里引导用户打开 includeDirectoriesFirst。
+     */
+    private static boolean containsInputDirectory(List<File> includeDirectories, List<File> inputDirectories) {
+        if (includeDirectories == null || inputDirectories == null) {
+            return false;
+        }
+        for (File includeDirectory : includeDirectories) {
+            if (includeDirectory == null) {
+                continue;
+            }
+            String includePath = FileUtil.normalizePath(includeDirectory.getAbsoluteFile().getPath());
+            for (File inputDirectory : inputDirectories) {
+                if (inputDirectory == null) {
+                    continue;
+                }
+                String inputPath = FileUtil.normalizePath(inputDirectory.getAbsoluteFile().getPath());
+                if (includePath.equals(inputPath)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Collection<String> buildCommand(List<File> includeDirectories, boolean includeDirectoriesFirst,
+                                                   List<File> includeFileList, String outputFile,
+                                                   String outputOptions, boolean includeImports,
+                                                   boolean includeSourceInfo) throws PluginTaskException {
         BuildContext context = PluginContext.buildContext();
         final String version = context.getValue(ContextKey.PROTOC_VERSION);
         Collection<String> cmd = new ArrayList<>();
-        populateIncludes(includeDirectories, cmd);
+        // 与单文件编译同一套顺序规则；整树编译时顺序必须对所有输入文件一致，否则会出现两个规范名。
+        if (includeDirectoriesFirst) {
+            populateIncludes(includeDirectories, cmd);
+        }
         includeFileList.stream()
                 .map(file -> file.getParentFile().getPath())
                 .distinct()
                 .forEach(path -> cmd.add("-I" + path));
+        if (!includeDirectoriesFirst) {
+            populateIncludes(includeDirectories, cmd);
+        }
 
         cmd.add("--descriptor_set_out=" + outputFile);
         if (includeImports) {

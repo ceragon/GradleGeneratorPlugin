@@ -34,4 +34,7 @@ public class OutputTarget {
     @Internal("proto 文件名的匹配规则，正则按全匹配生效；只匹配文件名，不含目录；为空时匹配全部")
     List<String> protoNameMatch = new ArrayList<>();
 
+    @Internal("proto 相对输入根的路径匹配规则，正则按全匹配生效；路径统一用 '/' 分隔（如 cs/.*）；为空时匹配全部")
+    List<String> protoPathMatch = new ArrayList<>();
+
 }

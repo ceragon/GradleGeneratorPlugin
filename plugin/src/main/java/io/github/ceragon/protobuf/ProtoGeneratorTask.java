@@ -31,6 +31,7 @@ public class ProtoGeneratorTask {
                     .protocVersion(extension.getProtocVersion())
                     .protocCommand(extension.getProtocCommand())
                     .inputDirectories(extension.getProtoFilePaths())
+                    .includeDirectoriesFirst(extension.isIncludeDirectoriesFirst())
                     .includeDirectories(buildIncludeDirectories(task.getProject(), extension.getIncludeDirectories()))
                     .includeStdTypes(true)
                     .includeImports(false)
