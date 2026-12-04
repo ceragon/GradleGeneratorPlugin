@@ -53,7 +53,7 @@ plugins {
 
 `everyMsgBuilds`、`everyProtoBuilds`、`everyEnumBuilds` 都可以用正则做过滤，正则按**全匹配**生效：
 
-- `protoNameMatch`：按 proto 文件名过滤
+- `protoNameMatch`：按 proto 的**规范名**过滤。规范名是 proto 相对 `-I` 的路径，可能带目录前缀（如 `net/ProtoLogin.proto`），具体形式受 `includeDirectoriesFirst` 影响；写成不含目录的裸文件名时只有规范名恰好是裸名才命中
 - `msgNameMatch`：`everyMsgBuilds` 里按 message 名过滤；`everyProtoBuilds` 里表示「该 proto 至少包含一个匹配的 message 才生成代码」，只看顶层 message
 - `enumNameMatch`：按枚举名过滤
 
@@ -81,7 +81,14 @@ proto {
 - `protoNameMatch`：按 proto **文件名**过滤，正则按全匹配生效，匹配的是带 `.proto` 后缀的文件名（不含目录）；不配置或为空时匹配全部
 - `protoPathMatch`：按 proto **相对输入根的路径**过滤，正则按全匹配生效，路径统一用 `/` 分隔（输入根是 `protofiles` 时，`protofiles/cs/Public.proto` 的相对路径是 `cs/Public.proto`）；与 `protoNameMatch` 同时配置时两个条件都要命中；不配置或为空时匹配全部
 - `includeDirectories`（写在 `proto` 上）：追加 protoc 的 `-I` 目录，相对路径按项目根目录解析。它是唯一的 `-I` 来源：想让 `import "cs/Public.proto"` 这种带目录前缀的写法可用，把扫描根也写进来即可（例如 `includeDirectories = [baseDir('protofiles')]`）
-- `includeDirectoriesFirst`（写在 `proto` 上，默认 `true`）：`includeDirectories` 在 `-I` 里的位置。`true` 时排在每个文件自己的父目录之前，与旧版本一致，规范名带目录前缀（`cs/Public.proto`）；`false` 时排在父目录之后，带前缀 import 仍能解析，而规范名保持裸文件名（`Public.proto`），`paths=source_relative` 之类的产物也不会落到子目录里
+- `includeDirectoriesFirst`（写在 `proto` 上，默认 `true`）：`includeDirectories` 在 `-I` 里的位置。`true` 时排在每个文件自己的父目录之前，与旧版本一致，规范名带目录前缀（`cs/Public.proto`）；`false` 时排在父目录之后，规范名保持裸文件名（`Public.proto`），`paths=source_relative` 之类的产物也不会落到子目录里。设为 `false` 之前务必读下面两个前提
+
+**`includeDirectoriesFirst = false` 的两个前提**（这两条都不会被当成配置错误：一条报得很难懂，一条干脆不报）：
+
+1. **扫描树内不能有跨目录的带前缀 import。** 父目录排在前面时，同一个文件会同时拥有 `X.proto` 和 `cs/X.proto` 两个规范名，整树编译（内部 temp-descriptor，每次构建都会跑一遍）会以 `already defined` 失败。构建被拒时日志会打印 `-I` 顺序提示，引导改回 `true`。只有全部 proto 都在同一层、或 import 都不带目录前缀时，`false` 才可用。
+2. **规范名变化会静默影响模板过滤。** `everyProtoBuilds` / `everyMsgBuilds` / `everyEnumBuilds` 的 `protoNameMatch` 匹配的正是规范名：`true` 时是 `nested/Z.proto`，`false` 时是 `Z.proto`。关掉开关后，按带目录前缀写的正则不再命中，产物**静默少生成**（构建成功、没有警告）。切换开关时请同步检查这几处配置。
+
+`outputBigDescriptors` 目前只支持 `protoNameMatch`，没有 `protoPathMatch`；需要按目录筛 descriptor 时改用 `outputTargets` + `type = 'descriptor'`。
 
 `outputOptions` 现在对所有语言都生效：非 `js` 类型会拼成 `--<type>_opt=<outputOptions>`（此前只有 `go`、`csharp` 会拼，其它类型配置了也被静默丢弃），`js` 仍按 protoc 的约定写进 `--js_out=<outputOptions>:<outputDirectory>`。
 
@@ -89,7 +96,8 @@ proto {
 proto {
     // 扫描根也当成 -I，import 才能写带目录前缀的形式；不写的话行为和以前一样（只有文件自己的父目录）
     includeDirectories = [baseDir('protofiles')]
-    // 想保住裸规范名（产物不落子目录）时设 false
+    // 想让规范名保持裸文件名（产物不落子目录）时设为 false；
+    // 但扫描树内存在 import "cs/X.proto" 这类跨目录带前缀 import 时不能用 false，整树编译会 already defined 失败，所以示例保持默认
     includeDirectoriesFirst = true
 
     outputTargets {
