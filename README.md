@@ -73,19 +73,24 @@ proto {
 
 注意 `targetFile` 里的占位符必须写在**单引号**字符串里，双引号会被 Groovy 在配置阶段当作变量插值。不同目录下的同名 proto 会得到相同的 `${ProtoName}`，仍然会互相覆盖。
 
-### 输出目标（outputTargets）的插件路径、文件过滤与 include 目录
+### 输出目标（outputTargets）的插件路径、文件过滤、路径过滤与 include 目录
 
-`outputTargets` 的每个目标支持 `pluginPath` 与 `protoNameMatch`，`proto` 扩展本身新增 `includeDirectories`：
+`outputTargets` 的每个目标支持 `pluginPath`、`protoNameMatch`、`protoPathMatch`，`proto` 扩展本身支持 `includeDirectories` 与 `includeDirectoriesFirst`：
 
 - `pluginPath`：给当前 `type` 指定自定义的 protoc 插件可执行文件，等价于 protoc 的 `--plugin=protoc-gen-<type>=<path>`（例如 `type = 'go'` 时指向 `protoc-gen-go`）；不配置时按 protoc 的默认规则在 `PATH` 里查找
 - `protoNameMatch`：按 proto **文件名**过滤，正则按全匹配生效，匹配的是带 `.proto` 后缀的文件名（不含目录）；不配置或为空时匹配全部
-- `includeDirectories`（写在 `proto` 上）：在 `protofiles` 之外追加 protoc 的 `-I` 目录，用来 import 公共 proto；相对路径按项目根目录解析
+- `protoPathMatch`：按 proto **相对输入根的路径**过滤，正则按全匹配生效，路径统一用 `/` 分隔（输入根是 `protofiles` 时，`protofiles/cs/Public.proto` 的相对路径是 `cs/Public.proto`）；与 `protoNameMatch` 同时配置时两个条件都要命中；不配置或为空时匹配全部
+- `includeDirectories`（写在 `proto` 上）：追加 protoc 的 `-I` 目录，相对路径按项目根目录解析。它是唯一的 `-I` 来源：想让 `import "cs/Public.proto"` 这种带目录前缀的写法可用，把扫描根也写进来即可（例如 `includeDirectories = [baseDir('protofiles')]`）
+- `includeDirectoriesFirst`（写在 `proto` 上，默认 `true`）：`includeDirectories` 在 `-I` 里的位置。`true` 时排在每个文件自己的父目录之前，与旧版本一致，规范名带目录前缀（`cs/Public.proto`）；`false` 时排在父目录之后，带前缀 import 仍能解析，而规范名保持裸文件名（`Public.proto`），`paths=source_relative` 之类的产物也不会落到子目录里
 
 `outputOptions` 现在对所有语言都生效：非 `js` 类型会拼成 `--<type>_opt=<outputOptions>`（此前只有 `go`、`csharp` 会拼，其它类型配置了也被静默丢弃），`js` 仍按 protoc 的约定写进 `--js_out=<outputOptions>:<outputDirectory>`。
 
 ```groovy
 proto {
-    includeDirectories = [baseDir('protofiles/common')]
+    // 扫描根也当成 -I，import 才能写带目录前缀的形式；不写的话行为和以前一样（只有文件自己的父目录）
+    includeDirectories = [baseDir('protofiles')]
+    // 想保住裸规范名（产物不落子目录）时设 false
+    includeDirectoriesFirst = true
 
     outputTargets {
         goServer {
@@ -95,7 +100,15 @@ proto {
             outputOptions = 'paths=source_relative'
             protoNameMatch = ['.*Protocol.*']
         }
+
+        // 只处理 protofiles/db/ 下的 proto，不再靠文件名正则去凑
+        dbOnly {
+            type = 'go'
+            pluginPath = 'C:/tools/protoc-gen-go.exe'
+            outputDirectory = baseDir('build/gen/go-db')
+            outputOptions = 'paths=source_relative'
+            protoPathMatch = ['db/.*']
+        }
     }
 }
 ```
-
